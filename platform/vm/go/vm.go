@@ -8,6 +8,8 @@ import (
 	"io"
 	"log"
 	"os"
+	"slices"
+	"strings"
 )
 
 func must[T any](v T, err error) T {
@@ -96,7 +98,11 @@ func (vm *vm) eval(byteCode []byte) (int, error) {
 func (vm *vm) init(byteCode []byte) {
 	const (
 		processInfoAddress       uint32 = 0
-		syscallTrampolineAddress        = processInfoAddress + processInfoSize + syscallTableSize
+		environmentAddress              = processInfoAddress + processInfoSize + syscallTableSize
+		environmentSize                 = 1024
+		workDirAddress                  = environmentAddress
+		workDirSize                     = 256
+		syscallTrampolineAddress        = environmentAddress + environmentSize
 		byteCodeAddress                 = syscallTrampolineAddress + 4
 		heapSize                        = 16 * 1024
 		stackSize                       = 16 * 1024
@@ -112,11 +118,17 @@ func (vm *vm) init(byteCode []byte) {
 		InputStreamHandle:      0,
 		OutputStreamHandle:     1,
 		ErrorStreamHandle:      2,
+		CommandLineArguments:   0,
+		EnvironmentVariables:   0,
+		WorkingDirectory:       workDirAddress,
 		SystemCallCount:        syscallCount,
 		ProcessInfoCount:       processInfoCount,
 	})
 	for n := range uint32(syscallCount) {
 		binary.Write(mem, binary.LittleEndian, syscall{rip: syscallTrampolineAddress, r9: n})
+	}
+	for range environmentSize {
+		mem.WriteByte(0)
 	}
 	binary.Write(mem, binary.LittleEndian, uint32(0x7f)) // syscall instruction 0x7e 00 00 00
 	io.Copy(mem, bytes.NewReader(byteCode))
@@ -128,10 +140,12 @@ func (vm *vm) init(byteCode []byte) {
 	}
 	vm.mem = mem.Bytes()
 
+	workDir := must(os.Getwd())
+	vm.putcstring(workDirAddress, workDir)
+
 	clear(vm.regs[:])
 	vm.regs[r0] = processInfoAddress
 	vm.regs[rsp] = heapStart + heapSize + stackSize
-	vm.regs[rfp] = heapStart + heapSize + stackSize
 	vm.regs[rpp] = byteCodeAddress
 	vm.regs[rip] = byteCodeAddress
 
@@ -156,6 +170,25 @@ func (vm *vm) run() {
 
 func (vm *vm) word(addr uint32) uint32 {
 	return binary.LittleEndian.Uint32(vm.mem[addr:])
+}
+
+func (vm *vm) cstring(addr uint32) string {
+	var sb strings.Builder
+	const maxLen = 100
+	for range maxLen {
+		if b := vm.mem[addr]; b != 0 {
+			sb.WriteByte(b)
+			addr++
+		} else {
+			return sb.String()
+		}
+	}
+	panic("string is too long")
+}
+
+func (vm *vm) putcstring(addr uint32, str string) {
+	copy(vm.mem[addr:], []byte(str))
+	vm.mem[int(addr)+len(str)] = 0
 }
 
 func (vm *vm) debug(format string, args ...any) {
@@ -308,10 +341,44 @@ func (vm *vm) exit() {
 	vm.exitCode = int(vm.regs[r0])
 }
 
+func (vm *vm) fopen() {
+	path, writable := vm.regs[r0], vm.regs[r1]
+	name := vm.cstring(path)
+	if writable == 0 {
+		f, err := os.Open(name)
+		if err != nil {
+			panic(err)
+		}
+		vm.files = append(vm.files, f)
+	} else {
+		panic("unimplemented")
+	}
+	vm.regs[r0] = uint32(len(vm.files) - 1)
+}
+
+func (vm *vm) fclose() {
+	file := int(vm.regs[r0])
+	if file > 2 {
+		err := vm.files[file].Close()
+		if err != nil {
+			panic(err)
+		}
+		vm.files = slices.Delete(vm.files, file, file+1)
+	}
+	vm.regs[r0] = 0
+}
+
+func (vm *vm) fread() {
+	file, buffer, count := vm.regs[r0], vm.regs[r1], vm.regs[r2]
+	n, err := vm.files[file].Read(vm.mem[buffer : buffer+count])
+	if err != nil && err != io.EOF {
+		panic(err)
+	}
+	vm.regs[r0] = uint32(n)
+}
+
 func (vm *vm) fwrite() {
-	file := vm.regs[r0]
-	data := vm.regs[r1]
-	count := vm.regs[r2]
+	file, data, count := vm.regs[r0], vm.regs[r1], vm.regs[r2]
 
 	n, err := vm.files[file].Write(vm.mem[data : data+count])
 	if err != nil {
@@ -396,8 +463,8 @@ var syscalls = []func(*vm){
 	(*vm).exit,   // 0
 	(*vm).todo,   // 1
 	(*vm).todo,   // 2
-	(*vm).todo,   // 3
-	(*vm).todo,   // 4
-	(*vm).todo,   // 5
+	(*vm).fopen,  // 3
+	(*vm).fclose, // 4
+	(*vm).fread,  // 5
 	(*vm).fwrite, // 6
 }
