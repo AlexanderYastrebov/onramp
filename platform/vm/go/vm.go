@@ -201,6 +201,12 @@ func (vm *vm) shl(inst instruction) {
 	vm.regs[dest] = arg1 << arg2
 }
 
+// 0x77 <r:dest> <m:arg1> <m:arg2>
+func (vm *vm) shru(inst instruction) {
+	dest, arg1, arg2 := vm.rmm(inst)
+	vm.regs[dest] = arg1 >> arg2
+}
+
 // 0x78 <r:dest> <m:base> <m:offset>
 func (vm *vm) ldw(inst instruction) {
 	dest, base, offset := vm.rmm(inst)
@@ -343,7 +349,7 @@ var instructions = [16]func(*vm, instruction){
 	(*vm).xxx,     // 0x74
 	(*vm).xxx,     // 0x75
 	(*vm).shl,     // 0x76
-	(*vm).xxx,     // 0x77
+	(*vm).shru,     // 0x77
 	(*vm).ldw,     // 0x78
 	(*vm).stw,     // 0x79
 	(*vm).ldb,     // 0x7a
