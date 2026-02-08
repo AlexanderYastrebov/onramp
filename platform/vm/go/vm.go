@@ -96,6 +96,10 @@ func (vm *vm) eval(byteCode []byte) (int, error) {
 }
 
 func (vm *vm) init(byteCode []byte) {
+	// Skip wrapper script
+	if bytes.HasPrefix(byteCode, []byte("#!")) || bytes.HasPrefix(byteCode, []byte("REM")) {
+		byteCode = byteCode[128:]
+	}
 	const (
 		processInfoAddress       uint32 = 0
 		environmentAddress              = processInfoAddress + processInfoSize + syscallTableSize
