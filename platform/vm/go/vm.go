@@ -32,6 +32,7 @@ type vm struct {
 	regs     [16]uint32
 	mem      []byte
 	inst     instruction
+	files    []*os.File
 	halt     bool
 	exitCode int
 }
@@ -93,10 +94,13 @@ func (vm *vm) eval(byteCode []byte) (int, error) {
 }
 
 func (vm *vm) init(byteCode []byte) {
-	syscallTrampolineAddress := uint32(processInfoSize + syscallTableSize)
-	byteCodeAddress := syscallTrampolineAddress + 4
+	const (
+		processInfoAddress       uint32 = 0
+		syscallTrampolineAddress        = processInfoAddress + processInfoSize + syscallTableSize
+		byteCodeAddress                 = syscallTrampolineAddress + 4
+		heapSize                        = 1024
+	)
 	heapStart := byteCodeAddress + uint32(len(byteCode))
-	const heapSize = 1024
 
 	mem := new(bytes.Buffer)
 	mem.Grow(int(heapStart + heapSize))
@@ -104,11 +108,13 @@ func (vm *vm) init(byteCode []byte) {
 		Version:                3,
 		HeapStartAddress:       heapStart,
 		SystemCallTableAddress: processInfoSize,
+		InputStreamHandle:      0,
+		OutputStreamHandle:     1,
+		ErrorStreamHandle:      2,
 		SystemCallCount:        syscallCount,
 		ProcessInfoCount:       processInfoCount,
 	})
-	for i := range syscallCount {
-		n := uint32(min(i, len(syscalls))) // syscall number or len(syscalls) for unimplemented
+	for n := range uint32(syscallCount) {
 		binary.Write(mem, binary.LittleEndian, syscall{rip: syscallTrampolineAddress, r9: n})
 	}
 	binary.Write(mem, binary.LittleEndian, uint32(0x7f)) // syscall instruction 0x7e 00 00 00
@@ -119,8 +125,12 @@ func (vm *vm) init(byteCode []byte) {
 	vm.mem = mem.Bytes()
 
 	clear(vm.regs[:])
-	vm.regs[r0] = 0
+	vm.regs[r0] = processInfoAddress
+	vm.regs[rsp] = heapStart + heapSize
+	vm.regs[rpp] = byteCodeAddress
 	vm.regs[rip] = byteCodeAddress
+
+	vm.files = []*os.File{os.Stdin, os.Stdout, os.Stderr}
 }
 
 func (vm *vm) run() {
@@ -142,16 +152,35 @@ func (vm *vm) debug(format string, args ...any) {
 }
 
 func (vm *vm) dump() {
-	vm.debug("inst: %08x", vm.inst)
+	var bi [4]byte
+	binary.LittleEndian.PutUint32(bi[:], uint32(vm.inst))
+	vm.debug("inst: % X   ;", bi[:])
 	vm.debug("  r0: %08x", vm.regs[r0])
+	vm.debug("  r1: %08x", vm.regs[r1])
+	vm.debug("  r2: %08x", vm.regs[r2])
+	vm.debug("  r3: %08x", vm.regs[r3])
+	vm.debug("  r4: %08x", vm.regs[r4])
+	vm.debug("  r5: %08x", vm.regs[r5])
+	vm.debug("  r6: %08x", vm.regs[r6])
+	vm.debug("  r7: %08x", vm.regs[r7])
 	vm.debug("  r8: %08x", vm.regs[r8])
 	vm.debug("  r9: %08x", vm.regs[r9])
+	vm.debug("  ra: %08x", vm.regs[ra])
+	vm.debug("  rb: %08x", vm.regs[rb])
+	vm.debug(" rsp: %08x", vm.regs[rsp])
+	vm.debug(" rfp: %08x", vm.regs[rfp])
+	vm.debug(" rpp: %08x", vm.regs[rpp])
 	vm.debug(" rip: %08x", vm.regs[rip])
 }
 
-func (vm *vm) unimplemented(inst instruction) {
+func panicf(format string, args ...any) {
+	panic(fmt.Sprintf(format, args...))
+}
+
+func (vm *vm) xxx(inst instruction) {
 	vm.debug("instruction %02x is not implemented", inst)
 	vm.halt = true
+	vm.exitCode = 128
 }
 
 // 0x70 <r:dest> <m:arg1> <m:arg2>
@@ -159,26 +188,59 @@ func (vm *vm) add(inst instruction) {
 	vm.regs[vm.r(inst.a1())] = vm.m(inst.a2()) + vm.m(inst.a3())
 }
 
+// 0x71 <r:dest> <m:arg1> <m:arg2>
+func (vm *vm) sub(inst instruction) {
+	vm.regs[vm.r(inst.a1())] = vm.m(inst.a2()) - vm.m(inst.a3())
+}
+
+// 0x76 <r:dest> <m:arg1> <m:arg2>
+func (vm *vm) shl(inst instruction) {
+	vm.regs[vm.r(inst.a1())] = vm.m(inst.a2()) << vm.m(inst.a3())
+}
+
 // 0x78 <r:dest> <m:base> <m:offset>
 func (vm *vm) ldw(inst instruction) {
 	vm.regs[vm.r(inst.a1())] = binary.LittleEndian.Uint32(vm.mem[vm.m(inst.a2())+vm.m(inst.a3()):])
 }
 
+// 0x79 <m:src> <m:base> <m:offset>
+func (vm *vm) stw(inst instruction) {
+	binary.LittleEndian.PutUint32(vm.mem[vm.m(inst.a2())+vm.m(inst.a3()):], vm.m(inst.a1()))
+}
+
+// 0x7A <r:dest> <m:base> <m:offset>
+func (vm *vm) ldb(inst instruction) {
+	vm.regs[vm.r(inst.a1())] = uint32(vm.mem[vm.m(inst.a2())+vm.m(inst.a3())])
+}
+
 // 0x7e <m:pred> <i:low> <i:high>
 func (vm *vm) jz(inst instruction) {
 	if vm.m(inst.a1()) == 0 {
-		vm.regs[rip] += 4 * ((vm.i(inst.a3()) << 8) | vm.i(inst.a2()))
+		low, high := vm.i(inst.a2()), vm.i(inst.a3())
+		vm.regs[rip] += 4 * signext16((high<<8)|low)
 	}
+}
+
+func signext16(x uint32) uint32 {
+	if x < 0x8000 {
+		return x
+	}
+	return x | 0xFFFF0000
 }
 
 // 0x7f 0 0 0, r9: syscall number
 func (vm *vm) syscall(inst instruction) {
-	syscall := vm.regs[r9]
-	if syscall < syscallCount {
+	syscall := int(vm.regs[r9])
+	if syscall < len(syscalls) {
 		syscalls[syscall](vm)
 		return
 	}
-	panic("unsupported syscall")
+	panicf("unsupported syscall: %d", syscall)
+}
+
+func (vm *vm) todo() {
+	syscall := int(vm.regs[r9])
+	panicf("TODO syscall: %d", syscall)
 }
 
 func (vm *vm) exit() {
@@ -186,11 +248,24 @@ func (vm *vm) exit() {
 	vm.exitCode = int(vm.regs[r0])
 }
 
+func (vm *vm) fwrite() {
+	file := vm.regs[r0]
+	data := vm.regs[r1]
+	count := vm.regs[r2]
+
+	n, err := vm.files[file].Write(vm.mem[data : data+count])
+	if err != nil {
+		panic(err)
+	}
+	vm.regs[r0] = uint32(n)
+}
+
 func (vm *vm) r(b byte) register {
 	if b>>4 == 0x08 {
 		return register(b - 0x80)
 	}
-	panic("invalid register")
+	panicf("invalid register: %x", b)
+	return 0
 }
 
 func (vm *vm) m(b byte) uint32 {
@@ -226,25 +301,31 @@ func (inst instruction) eval(vm *vm) {
 	instructions[(opCode-0x70)](vm, inst)
 }
 
-var instructions = []func(*vm, instruction){
-	(*vm).add,           // 0x70
-	(*vm).unimplemented, // 0x71
-	(*vm).unimplemented, // 0x72
-	(*vm).unimplemented, // 0x73
-	(*vm).unimplemented, // 0x74
-	(*vm).unimplemented, // 0x75
-	(*vm).unimplemented, // 0x75
-	(*vm).unimplemented, // 0x77
-	(*vm).ldw,           // 0x78
-	(*vm).unimplemented, // 0x79
-	(*vm).unimplemented, // 0x7a
-	(*vm).unimplemented, // 0x7b
-	(*vm).unimplemented, // 0x7c
-	(*vm).unimplemented, // 0x7d
-	(*vm).jz,            // 0x7e
-	(*vm).syscall,       // 0x7f
+var instructions = [16]func(*vm, instruction){
+	(*vm).add,     // 0x70
+	(*vm).sub,     // 0x71
+	(*vm).xxx,     // 0x72
+	(*vm).xxx,     // 0x73
+	(*vm).xxx,     // 0x74
+	(*vm).xxx,     // 0x75
+	(*vm).shl,     // 0x76
+	(*vm).xxx,     // 0x77
+	(*vm).ldw,     // 0x78
+	(*vm).stw,     // 0x79
+	(*vm).ldb,     // 0x7a
+	(*vm).xxx,     // 0x7b
+	(*vm).xxx,     // 0x7c
+	(*vm).xxx,     // 0x7d
+	(*vm).jz,      // 0x7e
+	(*vm).syscall, // 0x7f
 }
 
 var syscalls = []func(*vm){
-	(*vm).exit, // 0
+	(*vm).exit,   // 0
+	(*vm).todo,   // 1
+	(*vm).todo,   // 2
+	(*vm).todo,   // 3
+	(*vm).todo,   // 4
+	(*vm).todo,   // 5
+	(*vm).fwrite, // 6
 }
