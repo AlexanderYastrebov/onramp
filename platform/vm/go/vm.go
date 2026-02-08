@@ -146,12 +146,16 @@ func (vm *vm) run() {
 		}
 	}()
 	for !vm.halt {
-		vm.inst = instruction(binary.LittleEndian.Uint32(vm.mem[vm.regs[rip]:]))
+		vm.inst = instruction(vm.word(vm.regs[rip]))
 		vm.regs[rip] += 4
 		vm.inst.eval(vm)
 
 		// vm.dump()
 	}
+}
+
+func (vm *vm) word(addr uint32) uint32 {
+	return binary.LittleEndian.Uint32(vm.mem[addr:])
 }
 
 func (vm *vm) debug(format string, args ...any) {
@@ -229,7 +233,7 @@ func (vm *vm) shru(inst instruction) {
 // 0x78 <r:dest> <m:base> <m:offset>
 func (vm *vm) ldw(inst instruction) {
 	dest, base, offset := vm.rmm(inst)
-	vm.regs[dest] = binary.LittleEndian.Uint32(vm.mem[base+offset:])
+	vm.regs[dest] = vm.word(base + offset)
 }
 
 // 0x79 <m:src> <m:base> <m:offset>
@@ -286,7 +290,9 @@ func (vm *vm) syscall(inst instruction) {
 	syscall := int(vm.regs[r9])
 	if syscall < len(syscalls) {
 		syscalls[syscall](vm)
-		vm.regs[rip] = binary.LittleEndian.Uint32(vm.mem[vm.regs[rsp]:])
+		if !vm.halt {
+			vm.regs[rip] = vm.word(vm.regs[rsp])
+		}
 		return
 	}
 	panicf("unsupported syscall: %d", syscall)
