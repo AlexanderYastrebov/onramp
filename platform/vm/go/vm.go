@@ -178,45 +178,61 @@ func panicf(format string, args ...any) {
 }
 
 func (vm *vm) xxx(inst instruction) {
-	vm.debug("instruction %02x is not implemented", inst)
+	vm.debug("instruction %02x is not implemented", inst&0xff)
 	vm.halt = true
 	vm.exitCode = 128
 }
 
 // 0x70 <r:dest> <m:arg1> <m:arg2>
 func (vm *vm) add(inst instruction) {
-	vm.regs[vm.r(inst.a1())] = vm.m(inst.a2()) + vm.m(inst.a3())
+	dest, arg1, arg2 := vm.rmm(inst)
+	vm.regs[dest] = arg1 + arg2
 }
 
 // 0x71 <r:dest> <m:arg1> <m:arg2>
 func (vm *vm) sub(inst instruction) {
-	vm.regs[vm.r(inst.a1())] = vm.m(inst.a2()) - vm.m(inst.a3())
+	dest, arg1, arg2 := vm.rmm(inst)
+	vm.regs[dest] = arg1 - arg2
 }
 
 // 0x76 <r:dest> <m:arg1> <m:arg2>
 func (vm *vm) shl(inst instruction) {
-	vm.regs[vm.r(inst.a1())] = vm.m(inst.a2()) << vm.m(inst.a3())
+	dest, arg1, arg2 := vm.rmm(inst)
+	vm.regs[dest] = arg1 << arg2
 }
 
 // 0x78 <r:dest> <m:base> <m:offset>
 func (vm *vm) ldw(inst instruction) {
-	vm.regs[vm.r(inst.a1())] = binary.LittleEndian.Uint32(vm.mem[vm.m(inst.a2())+vm.m(inst.a3()):])
+	dest, base, offset := vm.rmm(inst)
+	vm.regs[dest] = binary.LittleEndian.Uint32(vm.mem[base+offset:])
 }
 
 // 0x79 <m:src> <m:base> <m:offset>
 func (vm *vm) stw(inst instruction) {
-	binary.LittleEndian.PutUint32(vm.mem[vm.m(inst.a2())+vm.m(inst.a3()):], vm.m(inst.a1()))
+	src, base, offset := vm.mmm(inst)
+	binary.LittleEndian.PutUint32(vm.mem[base+offset:], src)
 }
 
 // 0x7A <r:dest> <m:base> <m:offset>
 func (vm *vm) ldb(inst instruction) {
-	vm.regs[vm.r(inst.a1())] = uint32(vm.mem[vm.m(inst.a2())+vm.m(inst.a3())])
+	dest, base, offset := vm.rmm(inst)
+	vm.regs[dest] = uint32(vm.mem[base+offset])
 }
 
 // 0x7C <r:dest> <i:low> <i:high>
 func (vm *vm) ims(inst instruction) {
-	dest, low, high := vm.r(inst.a1()), vm.i(inst.a2()), vm.i(inst.a3())
+	dest, low, high := vm.rii(inst)
 	vm.regs[dest] = (vm.regs[dest] << 16) | (high << 8) | low
+}
+
+// 0x7D <r:dest> <m:arg1> <m:arg2>
+func (vm *vm) ltu(inst instruction) {
+	dest, arg1, arg2 := vm.rmm(inst)
+	if arg1 < arg2 {
+		vm.regs[dest] = 1
+	} else {
+		vm.regs[dest] = 0
+	}
 }
 
 // 0x7e <m:pred> <i:low> <i:high>
@@ -288,6 +304,18 @@ func (vm *vm) i(b byte) uint32 {
 	return uint32(b)
 }
 
+func (vm *vm) rmm(inst instruction) (register, uint32, uint32) {
+	return vm.r(inst.a1()), vm.m(inst.a2()), vm.m(inst.a3())
+}
+
+func (vm *vm) mmm(inst instruction) (uint32, uint32, uint32) {
+	return vm.m(inst.a1()), vm.m(inst.a2()), vm.m(inst.a3())
+}
+
+func (vm *vm) rii(inst instruction) (register, uint32, uint32) {
+	return vm.r(inst.a1()), vm.i(inst.a2()), vm.i(inst.a3())
+}
+
 type instruction uint32
 
 func (inst instruction) a1() byte {
@@ -321,7 +349,7 @@ var instructions = [16]func(*vm, instruction){
 	(*vm).ldb,     // 0x7a
 	(*vm).xxx,     // 0x7b
 	(*vm).ims,     // 0x7c
-	(*vm).xxx,     // 0x7d
+	(*vm).ltu,     // 0x7d
 	(*vm).jz,      // 0x7e
 	(*vm).syscall, // 0x7f
 }
