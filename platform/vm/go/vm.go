@@ -98,12 +98,13 @@ func (vm *vm) init(byteCode []byte) {
 		processInfoAddress       uint32 = 0
 		syscallTrampolineAddress        = processInfoAddress + processInfoSize + syscallTableSize
 		byteCodeAddress                 = syscallTrampolineAddress + 4
-		heapSize                        = 1024
+		heapSize                        = 16 * 1024
+		stackSize                       = 16 * 1024
 	)
 	heapStart := byteCodeAddress + uint32(len(byteCode))
 
 	mem := new(bytes.Buffer)
-	mem.Grow(int(heapStart + heapSize))
+	mem.Grow(int(heapStart + heapSize + stackSize))
 	binary.Write(mem, binary.LittleEndian, processInfo{
 		Version:                3,
 		HeapStartAddress:       heapStart,
@@ -122,11 +123,15 @@ func (vm *vm) init(byteCode []byte) {
 	for range heapSize {
 		mem.WriteByte(0)
 	}
+	for range stackSize {
+		mem.WriteByte(0)
+	}
 	vm.mem = mem.Bytes()
 
 	clear(vm.regs[:])
 	vm.regs[r0] = processInfoAddress
-	vm.regs[rsp] = heapStart + heapSize
+	vm.regs[rsp] = heapStart + heapSize + stackSize
+	vm.regs[rfp] = heapStart + heapSize + stackSize
 	vm.regs[rpp] = byteCodeAddress
 	vm.regs[rip] = byteCodeAddress
 
@@ -144,6 +149,8 @@ func (vm *vm) run() {
 		vm.inst = instruction(binary.LittleEndian.Uint32(vm.mem[vm.regs[rip]:]))
 		vm.regs[rip] += 4
 		vm.inst.eval(vm)
+
+		// vm.dump()
 	}
 }
 
@@ -195,6 +202,18 @@ func (vm *vm) sub(inst instruction) {
 	vm.regs[dest] = arg1 - arg2
 }
 
+// 0x72 <r:dest> <m:arg1> <m:arg2>
+func (vm *vm) mul(inst instruction) {
+	dest, arg1, arg2 := vm.rmm(inst)
+	vm.regs[dest] = arg1 * arg2
+}
+
+// 0x72 divu <r:dest> <m:arg1> <m:arg2>
+func (vm *vm) divu(inst instruction) {
+	dest, arg1, arg2 := vm.rmm(inst)
+	vm.regs[dest] = arg1 / arg2
+}
+
 // 0x76 <r:dest> <m:arg1> <m:arg2>
 func (vm *vm) shl(inst instruction) {
 	dest, arg1, arg2 := vm.rmm(inst)
@@ -225,6 +244,12 @@ func (vm *vm) ldb(inst instruction) {
 	vm.regs[dest] = uint32(vm.mem[base+offset])
 }
 
+// 0x7B <m:src> <m:base> <m:offset>
+func (vm *vm) stb(inst instruction) {
+	src, base, offset := vm.mmm(inst)
+	vm.mem[base+offset] = byte(src & 0xff)
+}
+
 // 0x7C <r:dest> <i:low> <i:high>
 func (vm *vm) ims(inst instruction) {
 	dest, low, high := vm.rii(inst)
@@ -253,7 +278,7 @@ func signext16(x uint32) uint32 {
 	if x < 0x8000 {
 		return x
 	}
-	return x | 0xFFFF0000
+	return x | 0xffff0000
 }
 
 // 0x7f 0 0 0, r9: syscall number
@@ -261,6 +286,7 @@ func (vm *vm) syscall(inst instruction) {
 	syscall := int(vm.regs[r9])
 	if syscall < len(syscalls) {
 		syscalls[syscall](vm)
+		vm.regs[rip] = binary.LittleEndian.Uint32(vm.mem[vm.regs[rsp]:])
 		return
 	}
 	panicf("unsupported syscall: %d", syscall)
@@ -344,16 +370,16 @@ func (inst instruction) eval(vm *vm) {
 var instructions = [16]func(*vm, instruction){
 	(*vm).add,     // 0x70
 	(*vm).sub,     // 0x71
-	(*vm).xxx,     // 0x72
-	(*vm).xxx,     // 0x73
+	(*vm).mul,     // 0x72
+	(*vm).divu,    // 0x73
 	(*vm).xxx,     // 0x74
 	(*vm).xxx,     // 0x75
 	(*vm).shl,     // 0x76
-	(*vm).shru,     // 0x77
+	(*vm).shru,    // 0x77
 	(*vm).ldw,     // 0x78
 	(*vm).stw,     // 0x79
 	(*vm).ldb,     // 0x7a
-	(*vm).xxx,     // 0x7b
+	(*vm).stb,     // 0x7b
 	(*vm).ims,     // 0x7c
 	(*vm).ltu,     // 0x7d
 	(*vm).jz,      // 0x7e
