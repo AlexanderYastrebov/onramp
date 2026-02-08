@@ -213,6 +213,12 @@ func (vm *vm) ldb(inst instruction) {
 	vm.regs[vm.r(inst.a1())] = uint32(vm.mem[vm.m(inst.a2())+vm.m(inst.a3())])
 }
 
+// 0x7C <r:dest> <i:low> <i:high>
+func (vm *vm) ims(inst instruction) {
+	dest, low, high := vm.r(inst.a1()), vm.i(inst.a2()), vm.i(inst.a3())
+	vm.regs[dest] = (vm.regs[dest] << 16) | (high << 8) | low
+}
+
 // 0x7e <m:pred> <i:low> <i:high>
 func (vm *vm) jz(inst instruction) {
 	if vm.m(inst.a1()) == 0 {
@@ -314,7 +320,7 @@ var instructions = [16]func(*vm, instruction){
 	(*vm).stw,     // 0x79
 	(*vm).ldb,     // 0x7a
 	(*vm).xxx,     // 0x7b
-	(*vm).xxx,     // 0x7c
+	(*vm).ims,     // 0x7c
 	(*vm).xxx,     // 0x7d
 	(*vm).jz,      // 0x7e
 	(*vm).syscall, // 0x7f
