@@ -35,7 +35,7 @@ func main() {
 type vm struct {
 	regs     [16]uint32
 	mem      []byte
-	start    uint32
+	codeAddr uint32
 	inst     instruction
 	instAddr uint32
 	files    []*os.File
@@ -117,7 +117,7 @@ func (vm *vm) init(byteCode []byte, args []string) {
 		heapSize                        = 16 * 1024
 		stackSize                       = 16 * 1024
 	)
-	vm.start = byteCodeAddress
+	vm.codeAddr = byteCodeAddress
 	heapStart := byteCodeAddress + uint32(len(byteCode))
 
 	mem := new(bytes.Buffer)
@@ -141,7 +141,7 @@ func (vm *vm) init(byteCode []byte, args []string) {
 	for range environmentSize {
 		mem.WriteByte(0)
 	}
-	binary.Write(mem, binary.LittleEndian, uint32(0x7f)) // syscall instruction 0x7e 00 00 00
+	binary.Write(mem, binary.LittleEndian, uint32(0x7f)) // syscall tramoline instruction 0x7f 00 00 00
 	io.Copy(mem, bytes.NewReader(byteCode))
 	for range heapSize {
 		mem.WriteByte(0)
@@ -225,7 +225,7 @@ func (vm *vm) debug(format string, args ...any) {
 func (vm *vm) dump() {
 	var bi [4]byte
 	binary.LittleEndian.PutUint32(bi[:], uint32(vm.inst))
-	vm.debug("%04x: % X   ;", vm.instAddr-vm.start, bi[:])
+	vm.debug("%04x: % X   ;", vm.instAddr-vm.codeAddr, bi[:])
 	vm.debug("  r0: %08x", vm.regs[r0])
 	vm.debug("  r1: %08x", vm.regs[r1])
 	vm.debug("  r2: %08x", vm.regs[r2])
@@ -249,9 +249,7 @@ func panicf(format string, args ...any) {
 }
 
 func (vm *vm) xxx(inst instruction) {
-	vm.debug("instruction %02x is not implemented", inst&0xff)
-	vm.halt = true
-	vm.exitCode = 128
+	panicf("instruction %02x is not implemented", inst&0xff)
 }
 
 // 0x70 <r:dest> <m:arg1> <m:arg2>
