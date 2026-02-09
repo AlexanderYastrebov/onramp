@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strings"
 )
@@ -34,7 +35,9 @@ func main() {
 type vm struct {
 	regs     [16]uint32
 	mem      []byte
+	start    uint32
 	inst     instruction
+	instAddr uint32
 	files    []*os.File
 	halt     bool
 	exitCode int
@@ -114,6 +117,7 @@ func (vm *vm) init(byteCode []byte, args []string) {
 		heapSize                        = 16 * 1024
 		stackSize                       = 16 * 1024
 	)
+	vm.start = byteCodeAddress
 	heapStart := byteCodeAddress + uint32(len(byteCode))
 
 	mem := new(bytes.Buffer)
@@ -169,12 +173,16 @@ func (vm *vm) init(byteCode []byte, args []string) {
 func (vm *vm) run() {
 	defer func() {
 		if r := recover(); r != nil {
+			vm.debug("error: %v", r)
 			vm.dump()
-			panic(r)
+			debug.PrintStack()
+			vm.exitCode = 125
 		}
 	}()
 	for !vm.halt {
-		vm.inst = instruction(vm.word(vm.regs[rip]))
+		vm.instAddr = vm.regs[rip]
+		vm.inst = instruction(vm.word(vm.instAddr))
+
 		vm.regs[rip] += 4
 		vm.inst.eval(vm)
 
@@ -217,7 +225,7 @@ func (vm *vm) debug(format string, args ...any) {
 func (vm *vm) dump() {
 	var bi [4]byte
 	binary.LittleEndian.PutUint32(bi[:], uint32(vm.inst))
-	vm.debug("inst: % X   ;", bi[:])
+	vm.debug("%04x: % X   ;", vm.instAddr-vm.start, bi[:])
 	vm.debug("  r0: %08x", vm.regs[r0])
 	vm.debug("  r1: %08x", vm.regs[r1])
 	vm.debug("  r2: %08x", vm.regs[r2])
