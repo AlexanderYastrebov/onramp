@@ -21,13 +21,14 @@ func must[T any](v T, err error) T {
 
 func main() {
 	flag.Parse()
-	if flag.NArg() != 1 {
+	if flag.NArg() == 0 {
 		flag.Usage()
 		os.Exit(1)
 	}
-	byteCode := must(os.ReadFile(flag.Arg(0)))
+	args := flag.Args()
+	byteCode := must(os.ReadFile(args[0]))
 
-	os.Exit(must(new(vm).eval(byteCode)))
+	os.Exit(must(new(vm).eval(byteCode, args)))
 }
 
 type vm struct {
@@ -89,13 +90,13 @@ const (
 	syscallTableSize = syscallCount * 8
 )
 
-func (vm *vm) eval(byteCode []byte) (int, error) {
-	vm.init(byteCode)
+func (vm *vm) eval(byteCode []byte, args []string) (int, error) {
+	vm.init(byteCode, args)
 	vm.run()
 	return vm.exitCode, nil
 }
 
-func (vm *vm) init(byteCode []byte) {
+func (vm *vm) init(byteCode []byte, args []string) {
 	// Skip wrapper script
 	if bytes.HasPrefix(byteCode, []byte("#!")) || bytes.HasPrefix(byteCode, []byte("REM")) {
 		byteCode = byteCode[128:]
@@ -106,6 +107,8 @@ func (vm *vm) init(byteCode []byte) {
 		environmentSize                 = 1024
 		workDirAddress                  = environmentAddress
 		workDirSize                     = 256
+		argsAddress                     = workDirAddress + workDirSize
+		argsSize                        = 256
 		syscallTrampolineAddress        = environmentAddress + environmentSize
 		byteCodeAddress                 = syscallTrampolineAddress + 4
 		heapSize                        = 16 * 1024
@@ -122,7 +125,7 @@ func (vm *vm) init(byteCode []byte) {
 		InputStreamHandle:      0,
 		OutputStreamHandle:     1,
 		ErrorStreamHandle:      2,
-		CommandLineArguments:   0,
+		CommandLineArguments:   argsAddress,
 		EnvironmentVariables:   0,
 		WorkingDirectory:       workDirAddress,
 		SystemCallCount:        syscallCount,
@@ -146,6 +149,13 @@ func (vm *vm) init(byteCode []byte) {
 
 	workDir := must(os.Getwd())
 	vm.putcstring(workDirAddress, workDir)
+
+	argAddr := argsAddress + 4*uint32(len(args)+1)
+	for i, arg := range args {
+		vm.putword(argsAddress+4*uint32(i), argAddr)
+		argAddr += uint32(vm.putcstring(argAddr, arg))
+	}
+	vm.putword(argsAddress+4*uint32(len(args)), 0)
 
 	clear(vm.regs[:])
 	vm.regs[r0] = processInfoAddress
@@ -176,6 +186,10 @@ func (vm *vm) word(addr uint32) uint32 {
 	return binary.LittleEndian.Uint32(vm.mem[addr:])
 }
 
+func (vm *vm) putword(addr uint32, v uint32) {
+	binary.LittleEndian.PutUint32(vm.mem[addr:], v)
+}
+
 func (vm *vm) cstring(addr uint32) string {
 	var sb strings.Builder
 	const maxLen = 100
@@ -190,9 +204,10 @@ func (vm *vm) cstring(addr uint32) string {
 	panic("string is too long")
 }
 
-func (vm *vm) putcstring(addr uint32, str string) {
+func (vm *vm) putcstring(addr uint32, str string) int {
 	copy(vm.mem[addr:], []byte(str))
 	vm.mem[int(addr)+len(str)] = 0
+	return len(str) + 1
 }
 
 func (vm *vm) debug(format string, args ...any) {
