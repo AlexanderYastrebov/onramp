@@ -93,6 +93,23 @@ const (
 	syscallTableSize = syscallCount * 8
 )
 
+type argv []string
+
+func (a argv) write(b *bytes.Buffer) int {
+	n := b.Len()
+	addr := n + 4*(len(a)+1)
+	for _, arg := range a {
+		binary.Write(b, binary.LittleEndian, uint32(addr))
+		addr += len(arg) + 1
+	}
+	binary.Write(b, binary.LittleEndian, uint32(0))
+	for _, arg := range a {
+		b.WriteString(arg)
+		b.WriteByte(0)
+	}
+	return b.Len() - n
+}
+
 func (vm *vm) eval(byteCode []byte, args []string) (int, error) {
 	vm.init(byteCode, args)
 	vm.run()
@@ -138,9 +155,22 @@ func (vm *vm) init(byteCode []byte, args []string) {
 	for n := range uint32(syscallCount) {
 		binary.Write(mem, binary.LittleEndian, syscall{rip: syscallTrampolineAddress, r9: n})
 	}
-	for range environmentSize {
+
+	workDir := must(os.Getwd())
+
+	mem.WriteString(workDir)
+	mem.WriteByte(0)
+	n := len(workDir) + 1
+	for range workDirSize - n {
 		mem.WriteByte(0)
 	}
+
+	cmd := argv(args)
+	n = cmd.write(mem)
+	for range environmentSize - workDirSize - n {
+		mem.WriteByte(0)
+	}
+
 	binary.Write(mem, binary.LittleEndian, uint32(0x7f)) // syscall tramoline instruction 0x7f 00 00 00
 	io.Copy(mem, bytes.NewReader(byteCode))
 	for range heapSize {
@@ -150,16 +180,6 @@ func (vm *vm) init(byteCode []byte, args []string) {
 		mem.WriteByte(0)
 	}
 	vm.mem = mem.Bytes()
-
-	workDir := must(os.Getwd())
-	vm.putcstring(workDirAddress, workDir)
-
-	argAddr := argsAddress + 4*uint32(len(args)+1)
-	for i, arg := range args {
-		vm.putword(argsAddress+4*uint32(i), argAddr)
-		argAddr += uint32(vm.putcstring(argAddr, arg))
-	}
-	vm.putword(argsAddress+4*uint32(len(args)), 0)
 
 	clear(vm.regs[:])
 	vm.regs[r0] = processInfoAddress
@@ -194,10 +214,6 @@ func (vm *vm) word(addr uint32) uint32 {
 	return binary.LittleEndian.Uint32(vm.mem[addr:])
 }
 
-func (vm *vm) putword(addr uint32, v uint32) {
-	binary.LittleEndian.PutUint32(vm.mem[addr:], v)
-}
-
 func (vm *vm) cstring(addr uint32) string {
 	var sb strings.Builder
 	const maxLen = 100
@@ -210,12 +226,6 @@ func (vm *vm) cstring(addr uint32) string {
 		}
 	}
 	panic("string is too long")
-}
-
-func (vm *vm) putcstring(addr uint32, str string) int {
-	copy(vm.mem[addr:], []byte(str))
-	vm.mem[int(addr)+len(str)] = 0
-	return len(str) + 1
 }
 
 func (vm *vm) debug(format string, args ...any) {
