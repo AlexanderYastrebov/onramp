@@ -122,68 +122,52 @@ func (vm *vm) init(byteCode []byte, args []string) {
 		byteCode = byteCode[128:]
 	}
 	const (
-		processInfoAddress       uint32 = 0
-		environmentAddress              = processInfoAddress + processInfoSize + syscallTableSize
-		environmentSize                 = 1024
-		workDirAddress                  = environmentAddress
-		workDirSize                     = 256
-		argsAddress                     = workDirAddress + workDirSize
-		argsSize                        = 256
-		syscallTrampolineAddress        = environmentAddress + environmentSize
-		byteCodeAddress                 = syscallTrampolineAddress + 4
-		heapSize                        = 16 * 1024
-		stackSize                       = 16 * 1024
+		heapSize  = 16 * 1024
+		stackSize = 16 * 1024
 	)
-	vm.codeAddr = byteCodeAddress
-	heapStart := byteCodeAddress + uint32(len(byteCode))
+
+	workDir := must(os.Getwd())
+	pi := processInfo{
+		Version:              3,
+		InputStreamHandle:    0,
+		OutputStreamHandle:   1,
+		ErrorStreamHandle:    2,
+		EnvironmentVariables: 0,
+		SystemCallCount:      syscallCount,
+		ProcessInfoCount:     processInfoCount,
+	}
 
 	mem := new(bytes.Buffer)
-	mem.Grow(int(heapStart + heapSize + stackSize))
-	binary.Write(mem, binary.LittleEndian, processInfo{
-		Version:                3,
-		HeapStartAddress:       heapStart,
-		SystemCallTableAddress: processInfoSize,
-		InputStreamHandle:      0,
-		OutputStreamHandle:     1,
-		ErrorStreamHandle:      2,
-		CommandLineArguments:   argsAddress,
-		EnvironmentVariables:   0,
-		WorkingDirectory:       workDirAddress,
-		SystemCallCount:        syscallCount,
-		ProcessInfoCount:       processInfoCount,
-	})
+
+	pi.WorkingDirectory = uint32(mem.Len())
+	mem.WriteString(workDir)
+	mem.WriteByte(0)
+
+	pi.CommandLineArguments = uint32(mem.Len())
+	argv(args).write(mem)
+
+	pi.SystemCallTableAddress = uint32(mem.Len())
+	syscallTrampolineAddress := pi.SystemCallTableAddress + syscallTableSize + processInfoSize
 	for n := range uint32(syscallCount) {
 		binary.Write(mem, binary.LittleEndian, syscall{rip: syscallTrampolineAddress, r9: n})
 	}
-
-	workDir := must(os.Getwd())
-
-	mem.WriteString(workDir)
-	mem.WriteByte(0)
-	n := len(workDir) + 1
-	for range workDirSize - n {
-		mem.WriteByte(0)
-	}
-
-	cmd := argv(args)
-	n = cmd.write(mem)
-	for range environmentSize - workDirSize - n {
-		mem.WriteByte(0)
-	}
-
+	processInfoAddress := uint32(mem.Len())
+	pi.HeapStartAddress = processInfoAddress + processInfoSize + 4 + uint32(len(byteCode))
+	binary.Write(mem, binary.LittleEndian, &pi)
 	binary.Write(mem, binary.LittleEndian, uint32(0x7f)) // syscall tramoline instruction 0x7f 00 00 00
+
+	byteCodeAddress := uint32(mem.Len())
 	io.Copy(mem, bytes.NewReader(byteCode))
-	for range heapSize {
-		mem.WriteByte(0)
-	}
-	for range stackSize {
+
+	for range heapSize + stackSize {
 		mem.WriteByte(0)
 	}
 	vm.mem = mem.Bytes()
+	vm.codeAddr = byteCodeAddress
 
 	clear(vm.regs[:])
 	vm.regs[r0] = processInfoAddress
-	vm.regs[rsp] = heapStart + heapSize + stackSize
+	vm.regs[rsp] = pi.HeapStartAddress + heapSize + stackSize
 	vm.regs[rpp] = byteCodeAddress
 	vm.regs[rip] = byteCodeAddress
 
