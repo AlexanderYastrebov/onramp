@@ -24,15 +24,32 @@ func must[T any](v T, err error) T {
 }
 
 func main() {
+	os.Exit(main1())
+}
+
+func main1() int {
+	disasm := flag.Bool("disassemble", false, "disassemble byte code")
 	flag.Parse()
 	if flag.NArg() == 0 {
 		flag.Usage()
-		os.Exit(1)
+		return 1
 	}
 	args := flag.Args()
 	byteCode := must(os.ReadFile(args[0]))
 
-	os.Exit(must(new(vm).eval(byteCode, args)))
+	if *disasm {
+		return disassemble(byteCode)
+	}
+
+	return must(new(vm).eval(byteCode, args))
+}
+
+func disassemble(byteCode []byte) int {
+	for addr := 0; addr < len(byteCode); addr += 4 {
+		inst := instruction(binary.LittleEndian.Uint32(byteCode[addr:]))
+		fmt.Printf("%04x: %s\n", addr, inst)
+	}
+	return 0
 }
 
 type vm struct {
@@ -585,7 +602,12 @@ func (inst instruction) String() string {
 		b := inst.a(i + 1)
 		switch arg {
 		case 'r':
-			sb.WriteString(registerNames[b-0x80])
+			reg := int(b - 0x80)
+			if reg < len(registerNames) {
+				sb.WriteString(registerNames[reg])
+			} else {
+				return inst.hex()
+			}
 		case 'm':
 			if b>>4 == 0x08 {
 				sb.WriteString(registerNames[b&0x0f])
