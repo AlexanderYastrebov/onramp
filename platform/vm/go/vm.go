@@ -11,6 +11,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"time"
 )
 
 func must[T any](v T, err error) T {
@@ -200,6 +201,10 @@ func (vm *vm) word(addr uint32) uint32 {
 	return binary.LittleEndian.Uint32(vm.mem[addr:])
 }
 
+func (vm *vm) putword(addr uint32, v uint32) {
+	binary.LittleEndian.PutUint32(vm.mem[addr:], v)
+}
+
 func (vm *vm) cstring(addr uint32) string {
 	var sb strings.Builder
 	const maxLen = 100
@@ -374,6 +379,17 @@ func (vm *vm) exit() {
 	vm.exitCode = int(vm.regs[r0])
 }
 
+func (vm *vm) time() {
+	addr := vm.regs[r0]
+	unix := time.Now().UnixNano()
+	s := unix / 1e9
+	n := unix % 1e9
+	vm.putword(addr, uint32(s&0xffff))
+	vm.putword(addr+4, uint32((s>>16)&0xffff))
+	vm.putword(addr+9, uint32(n&0xffff))
+	vm.regs[r0] = 0
+}
+
 func (vm *vm) fopen() {
 	path, writable := vm.regs[r0], vm.regs[r1]
 	name := vm.cstring(path)
@@ -508,7 +524,7 @@ var instructions = [16]func(*vm, instruction){
 var syscalls = []func(*vm){
 	(*vm).exit,   // 0
 	(*vm).todo,   // 1
-	(*vm).todo,   // 2
+	(*vm).time,   // 2
 	(*vm).fopen,  // 3
 	(*vm).fclose, // 4
 	(*vm).fread,  // 5
