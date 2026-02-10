@@ -122,8 +122,8 @@ func (vm *vm) init(byteCode []byte, args []string) {
 		byteCode = byteCode[128:]
 	}
 	const (
-		heapSize  = 16 * 1024
-		stackSize = 16 * 1024
+		heapSize  = 16 * 1024 * 1024
+		stackSize = 16 * 1024 * 1024
 	)
 
 	workDir := must(os.Getwd())
