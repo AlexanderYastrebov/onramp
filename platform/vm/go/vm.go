@@ -387,7 +387,7 @@ func (vm *vm) time() {
 	s := unix / 1e9
 	n := unix % 1e9
 	vm.putword(addr, uint32(s&0xffff))
-	vm.putword(addr+4, uint32((s>>16)&0xffff))
+	vm.putword(addr+4, uint32((s>>32)&0xffff))
 	vm.putword(addr+9, uint32(n&0xffff))
 	vm.regs[r0] = 0
 }
@@ -450,6 +450,21 @@ func (vm *vm) fwrite() {
 	vm.regs[r0] = uint32(n)
 }
 
+func (vm *vm) fseek() {
+	file, base, low, high := vm.regs[r0], vm.regs[r1], vm.regs[r2], vm.regs[r3]
+	if file <= 2 {
+		vm.regs[r0] = syscallGenericError
+		return
+	}
+	offset := (int64(high) << 32) | int64(low)
+	_, err := vm.files[file].Seek(offset, int(base))
+	if err != nil {
+		vm.regs[r0] = syscallGenericError
+		return
+	}
+	vm.regs[r0] = 0
+}
+
 func (vm *vm) ftell() {
 	file, pos := vm.regs[r0], vm.regs[r1]
 	if file <= 2 {
@@ -462,7 +477,7 @@ func (vm *vm) ftell() {
 		return
 	}
 	vm.putword(pos, uint32(offset&0xffff))
-	vm.putword(pos+4, uint32((offset>>16)&0xffff))
+	vm.putword(pos+4, uint32((offset>>32)&0xffff))
 	vm.regs[r0] = 0
 }
 
@@ -526,6 +541,9 @@ func (inst instruction) a3() byte {
 
 func (inst instruction) eval(vm *vm) {
 	opCode := inst & 0xff
+	if opCode < 0x70 || opCode > 0x7f {
+		panicf("invalid opcode: %02x", opCode)
+	}
 	instructions[(opCode-0x70)](vm, inst)
 }
 
@@ -556,7 +574,7 @@ var syscalls = []func(*vm){
 	(*vm).fclose, // 4
 	(*vm).fread,  // 5
 	(*vm).fwrite, // 6
-	(*vm).todo,   // 7
+	(*vm).fseek,  // 7
 	(*vm).ftell,  // 8
 	(*vm).ftrunc, // 9
 }
