@@ -272,6 +272,12 @@ func (vm *vm) divu(inst instruction) {
 	vm.regs[dest] = arg1 / arg2
 }
 
+// 0x74 <r:dest> <m:arg1> <m:arg2>
+func (vm *vm) and(inst instruction) {
+	dest, arg1, arg2 := vm.rmm(inst)
+	vm.regs[dest] = arg1 & arg2
+}
+
 // 0x75 <r:dest> <m:arg1> <m:arg2>
 func (vm *vm) or(inst instruction) {
 	dest, arg1, arg2 := vm.rmm(inst)
@@ -485,7 +491,7 @@ var instructions = [16]func(*vm, instruction){
 	(*vm).sub,     // 0x71
 	(*vm).mul,     // 0x72
 	(*vm).divu,    // 0x73
-	(*vm).xxx,     // 0x74
+	(*vm).and,     // 0x74
 	(*vm).or,      // 0x75
 	(*vm).shl,     // 0x76
 	(*vm).shru,    // 0x77
