@@ -412,6 +412,15 @@ func (vm *vm) fwrite() {
 	vm.regs[r0] = uint32(n)
 }
 
+func (vm *vm) ftrunc() {
+	file, low, high := vm.regs[r0], vm.regs[r1], vm.regs[r2]
+	err := vm.files[file].Truncate(int64(high)<<32 | int64(low))
+	if err != nil {
+		panic(err)
+	}
+	vm.regs[r0] = 0
+}
+
 func (vm *vm) r(b byte) register {
 	if b>>4 == 0x08 {
 		return register(b - 0x80)
@@ -492,4 +501,7 @@ var syscalls = []func(*vm){
 	(*vm).fclose, // 4
 	(*vm).fread,  // 5
 	(*vm).fwrite, // 6
+	(*vm).todo,   // 7
+	(*vm).todo,   // 8
+	(*vm).ftrunc, // 9
 }
