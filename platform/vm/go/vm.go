@@ -450,6 +450,22 @@ func (vm *vm) fwrite() {
 	vm.regs[r0] = uint32(n)
 }
 
+func (vm *vm) ftell() {
+	file, pos := vm.regs[r0], vm.regs[r1]
+	if file <= 2 {
+		vm.regs[r0] = syscallGenericError
+		return
+	}
+	offset, err := vm.files[file].Seek(0, 1)
+	if err != nil {
+		vm.regs[r0] = syscallGenericError
+		return
+	}
+	vm.putword(pos, uint32(offset&0xffff))
+	vm.putword(pos+4, uint32((offset>>16)&0xffff))
+	vm.regs[r0] = 0
+}
+
 func (vm *vm) ftrunc() {
 	file, low, high := vm.regs[r0], vm.regs[r1], vm.regs[r2]
 	err := vm.files[file].Truncate(int64(high)<<32 | int64(low))
@@ -541,7 +557,7 @@ var syscalls = []func(*vm){
 	(*vm).fread,  // 5
 	(*vm).fwrite, // 6
 	(*vm).todo,   // 7
-	(*vm).todo,   // 8
+	(*vm).ftell,  // 8
 	(*vm).ftrunc, // 9
 }
 
