@@ -140,28 +140,35 @@ func (vm *vm) init(byteCode []byte, args []string) {
 	}
 
 	mem := new(bytes.Buffer)
-
-	pi.WorkingDirectory = uint32(mem.Len())
+	align := func() uint32 {
+		if r := mem.Len() % 4; r != 0 {
+			for range 4 - r {
+				mem.WriteByte(0)
+			}
+		}
+		return uint32(mem.Len())
+	}
+	pi.WorkingDirectory = align()
 	mem.WriteString(workDir)
 	mem.WriteByte(0)
 
-	pi.CommandLineArguments = uint32(mem.Len())
+	pi.CommandLineArguments = align()
 	argv(args).write(mem)
 
-	pi.EnvironmentVariables = uint32(mem.Len())
+	pi.EnvironmentVariables = align()
 	argv([]string{}).write(mem)
 
-	pi.SystemCallTableAddress = uint32(mem.Len())
+	pi.SystemCallTableAddress = align()
 	syscallTrampolineAddress := pi.SystemCallTableAddress + syscallTableSize + processInfoSize
 	for n := range uint32(syscallCount) {
 		binary.Write(mem, binary.LittleEndian, syscall{rip: syscallTrampolineAddress, r9: n})
 	}
-	processInfoAddress := uint32(mem.Len())
+	processInfoAddress := align()
 	pi.HeapStartAddress = processInfoAddress + processInfoSize + 4 + uint32(len(byteCode))
 	binary.Write(mem, binary.LittleEndian, &pi)
 	binary.Write(mem, binary.LittleEndian, uint32(0x7f)) // syscall tramoline instruction 0x7f 00 00 00
 
-	byteCodeAddress := uint32(mem.Len())
+	byteCodeAddress := align()
 	io.Copy(mem, bytes.NewReader(byteCode))
 
 	for range heapSize + stackSize {
@@ -192,10 +199,11 @@ func (vm *vm) run() {
 		vm.instAddr = vm.regs[rip]
 		vm.inst = instruction(vm.word(vm.instAddr))
 
+		vm.debug("%04x: %s", vm.instAddr-vm.codeAddr, vm.inst)
+
 		vm.regs[rip] += 4
 		vm.inst.eval(vm)
 
-		// vm.debug("%s", vm.inst)
 		// vm.dump()
 	}
 }
