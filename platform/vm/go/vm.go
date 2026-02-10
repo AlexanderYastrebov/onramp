@@ -372,7 +372,11 @@ func (vm *vm) fopen() {
 		}
 		vm.files = append(vm.files, f)
 	} else {
-		panic("unimplemented")
+		f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE, 0o644)
+		if err != nil {
+			panic(err)
+		}
+		vm.files = append(vm.files, f)
 	}
 	vm.regs[r0] = uint32(len(vm.files) - 1)
 }
