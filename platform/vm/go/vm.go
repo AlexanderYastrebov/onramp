@@ -140,11 +140,16 @@ func (vm *vm) init(byteCode []byte, args []string) {
 	}
 
 	mem := new(bytes.Buffer)
+	aligned := func(addr uint32) uint32 {
+		if r := addr % 4; r != 0 {
+			return addr + 4 - r
+		}
+		return addr
+	}
 	align := func() uint32 {
-		if r := mem.Len() % 4; r != 0 {
-			for range 4 - r {
-				mem.WriteByte(0)
-			}
+		addr := uint32(mem.Len())
+		for range aligned(addr) - addr {
+			mem.WriteByte(0)
 		}
 		return uint32(mem.Len())
 	}
@@ -164,13 +169,14 @@ func (vm *vm) init(byteCode []byte, args []string) {
 		binary.Write(mem, binary.LittleEndian, syscall{rip: syscallTrampolineAddress, r9: n})
 	}
 	processInfoAddress := align()
-	pi.HeapStartAddress = processInfoAddress + processInfoSize + 4 + uint32(len(byteCode))
+	pi.HeapStartAddress = aligned(processInfoAddress + processInfoSize + 4 + uint32(len(byteCode)))
 	binary.Write(mem, binary.LittleEndian, &pi)
 	binary.Write(mem, binary.LittleEndian, uint32(0x7f)) // syscall tramoline instruction 0x7f 00 00 00
 
 	byteCodeAddress := align()
 	io.Copy(mem, bytes.NewReader(byteCode))
 
+	align()
 	for range heapSize + stackSize {
 		mem.WriteByte(0)
 	}
@@ -199,7 +205,7 @@ func (vm *vm) run() {
 		vm.instAddr = vm.regs[rip]
 		vm.inst = instruction(vm.word(vm.instAddr))
 
-		vm.debug("%04x: %s", vm.instAddr-vm.codeAddr, vm.inst)
+		// vm.debug("%04x: %s", vm.instAddr-vm.codeAddr, vm.inst)
 
 		vm.regs[rip] += 4
 		vm.inst.eval(vm)
