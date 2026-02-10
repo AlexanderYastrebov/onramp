@@ -128,13 +128,12 @@ func (vm *vm) init(byteCode []byte, args []string) {
 
 	workDir := must(os.Getwd())
 	pi := processInfo{
-		Version:              3,
-		InputStreamHandle:    0,
-		OutputStreamHandle:   1,
-		ErrorStreamHandle:    2,
-		EnvironmentVariables: 0,
-		SystemCallCount:      syscallCount,
-		ProcessInfoCount:     processInfoCount,
+		Version:            3,
+		InputStreamHandle:  0,
+		OutputStreamHandle: 1,
+		ErrorStreamHandle:  2,
+		SystemCallCount:    syscallCount,
+		ProcessInfoCount:   processInfoCount,
 	}
 
 	mem := new(bytes.Buffer)
@@ -145,6 +144,9 @@ func (vm *vm) init(byteCode []byte, args []string) {
 
 	pi.CommandLineArguments = uint32(mem.Len())
 	argv(args).write(mem)
+
+	pi.EnvironmentVariables = uint32(mem.Len())
+	argv([]string{}).write(mem)
 
 	pi.SystemCallTableAddress = uint32(mem.Len())
 	syscallTrampolineAddress := pi.SystemCallTableAddress + syscallTableSize + processInfoSize
