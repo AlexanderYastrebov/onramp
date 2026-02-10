@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"os"
 	"runtime/debug"
@@ -395,14 +397,19 @@ func (vm *vm) fopen() {
 	name := vm.cstring(path)
 	if writable == 0 {
 		f, err := os.Open(name)
-		if err != nil {
-			panic(err)
+		if errors.Is(err, fs.ErrNotExist) {
+			vm.regs[r0] = syscallPathDoesNotExist
+			return
+		} else if err != nil {
+			vm.regs[r0] = syscallGenericError
+			return
 		}
 		vm.files = append(vm.files, f)
 	} else {
 		f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE, 0o644)
 		if err != nil {
-			panic(err)
+			vm.regs[r0] = syscallGenericError
+			return
 		}
 		vm.files = append(vm.files, f)
 	}
@@ -414,7 +421,8 @@ func (vm *vm) fclose() {
 	if file > 2 {
 		err := vm.files[file].Close()
 		if err != nil {
-			panic(err)
+			vm.regs[r0] = syscallGenericError
+			return
 		}
 		vm.files = slices.Delete(vm.files, file, file+1)
 	}
@@ -425,7 +433,8 @@ func (vm *vm) fread() {
 	file, buffer, count := vm.regs[r0], vm.regs[r1], vm.regs[r2]
 	n, err := vm.files[file].Read(vm.mem[buffer : buffer+count])
 	if err != nil && err != io.EOF {
-		panic(err)
+		vm.regs[r0] = syscallInputOutputError
+		return
 	}
 	vm.regs[r0] = uint32(n)
 }
@@ -435,7 +444,8 @@ func (vm *vm) fwrite() {
 
 	n, err := vm.files[file].Write(vm.mem[data : data+count])
 	if err != nil {
-		panic(err)
+		vm.regs[r0] = syscallInputOutputError
+		return
 	}
 	vm.regs[r0] = uint32(n)
 }
@@ -444,7 +454,8 @@ func (vm *vm) ftrunc() {
 	file, low, high := vm.regs[r0], vm.regs[r1], vm.regs[r2]
 	err := vm.files[file].Truncate(int64(high)<<32 | int64(low))
 	if err != nil {
-		panic(err)
+		vm.regs[r0] = syscallGenericError
+		return
 	}
 	vm.regs[r0] = 0
 }
@@ -533,3 +544,10 @@ var syscalls = []func(*vm){
 	(*vm).todo,   // 8
 	(*vm).ftrunc, // 9
 }
+
+const (
+	syscallGenericError     = 0xFFFFFFFF
+	syscallPathDoesNotExist = 0xFFFFFFFE
+	syscallInputOutputError = 0xFFFFFFFD
+	syscallNotSupported     = 0xFFFFFFFC // (by VM or by host environment)
+)
