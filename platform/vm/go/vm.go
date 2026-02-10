@@ -195,6 +195,7 @@ func (vm *vm) run() {
 		vm.regs[rip] += 4
 		vm.inst.eval(vm)
 
+		// vm.debug("%s", vm.inst)
 		// vm.dump()
 	}
 }
@@ -226,9 +227,7 @@ func (vm *vm) debug(format string, args ...any) {
 }
 
 func (vm *vm) dump() {
-	var bi [4]byte
-	binary.LittleEndian.PutUint32(bi[:], uint32(vm.inst))
-	vm.debug("%04x: % X   ;", vm.instAddr-vm.codeAddr, bi[:])
+	vm.debug("%04x: %s   ; %s", vm.instAddr-vm.codeAddr, vm.inst.hex(), vm.inst)
 	vm.debug("  r0: %08x", vm.regs[r0])
 	vm.debug("  r1: %08x", vm.regs[r1])
 	vm.debug("  r2: %08x", vm.regs[r2])
@@ -527,6 +526,10 @@ func (vm *vm) rii(inst instruction) (register, uint32, uint32) {
 
 type instruction uint32
 
+func (inst instruction) a(i int) byte {
+	return byte((inst >> (8 * i)) & 0xff)
+}
+
 func (inst instruction) a1() byte {
 	return byte((inst >> 8) & 0xff)
 }
@@ -540,11 +543,55 @@ func (inst instruction) a3() byte {
 }
 
 func (inst instruction) eval(vm *vm) {
-	opCode := inst & 0xff
+	opCode := byte(inst & 0xff)
 	if opCode < 0x70 || opCode > 0x7f {
 		panicf("invalid opcode: %02x", opCode)
 	}
-	instructions[(opCode-0x70)](vm, inst)
+	instructions[opCode-0x70](vm, inst)
+}
+
+func (inst instruction) hex() string {
+	var bi [4]byte
+	binary.LittleEndian.PutUint32(bi[:], uint32(inst))
+	return fmt.Sprintf("% X", bi)
+}
+
+func (inst instruction) String() string {
+	opCode := byte(inst & 0xff)
+	if opCode < 0x70 || opCode > 0x7f {
+		return inst.hex()
+	}
+	f := instructionFormats[opCode-0x70]
+
+	var sb strings.Builder
+	sb.WriteString(f.name)
+
+	for i, arg := range f.args {
+		sb.WriteByte(' ')
+		b := inst.a(i + 1)
+		switch arg {
+		case 'r':
+			sb.WriteString(registerNames[b-0x80])
+		case 'm':
+			if b>>4 == 0x08 {
+				sb.WriteString(registerNames[b&0x0f])
+			} else {
+				fmt.Fprintf(&sb, "%d", b)
+			}
+		case 'i':
+			fmt.Fprintf(&sb, "%d", b)
+		case 's': // ims
+			low, high := uint16(inst.a2()), uint16(inst.a3())
+			u := high<<8 | low
+			fmt.Fprintf(&sb, "0x%X", u)
+
+		case 'z': // jz
+			low, high := uint32(inst.a2()), uint32(inst.a3())
+			s := signext16(high<<8 | low)
+			fmt.Fprintf(&sb, "%d", s)
+		}
+	}
+	return sb.String()
 }
 
 var instructions = [16]func(*vm, instruction){
@@ -564,6 +611,46 @@ var instructions = [16]func(*vm, instruction){
 	(*vm).ltu,     // 0x7d
 	(*vm).jz,      // 0x7e
 	(*vm).syscall, // 0x7f
+}
+
+var instructionFormats = []struct {
+	name, args string
+}{
+	{"add", "rmm"},
+	{"sub", "rmm"},
+	{"mul", "rmm"},
+	{"divu", "rmm"},
+	{"and", "rmm"},
+	{"or", "rmm"},
+	{"shl", "rmm"},
+	{"shru", "rmm"},
+	{"ldw", "rmm"},
+	{"stw", "mmm"},
+	{"ldb", "rmm"},
+	{"stb", "mmm"},
+	{"ims", "rs"},
+	{"ltu", "rmm"},
+	{"jz", "mz"},
+	{"syscall", "iii"},
+}
+
+var registerNames = []string{
+	"r0",
+	"r1",
+	"r2",
+	"r3",
+	"r4",
+	"r5",
+	"r6",
+	"r7",
+	"r8",
+	"r9",
+	"ra",
+	"rb",
+	"rsp",
+	"rfp",
+	"rpp",
+	"rip",
 }
 
 var syscalls = []func(*vm){
