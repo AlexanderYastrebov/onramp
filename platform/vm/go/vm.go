@@ -152,6 +152,7 @@ func (vm *vm) init(byteCode []byte, args []string) {
 		InputStreamHandle:  0,
 		OutputStreamHandle: 1,
 		ErrorStreamHandle:  2,
+		Capabilities:       0b010,
 		SystemCallCount:    syscallCount,
 		ProcessInfoCount:   processInfoCount,
 	}
@@ -222,10 +223,12 @@ func (vm *vm) run() {
 		vm.instAddr = vm.regs[rip]
 		vm.inst = instruction(vm.word(vm.instAddr))
 
-		// vm.debug("%04x: %s", vm.instAddr-vm.codeAddr, vm.inst)
-
 		vm.regs[rip] += 4
 		vm.inst.eval(vm)
+
+		// vm.debug("%04x: %-14s  ; %s  r0: %x r1: %x r2: %x r3: %x r9: %x",
+		// 	vm.instAddr-vm.codeAddr, vm.inst, vm.inst.hex(),
+		// 	vm.regs[r0], vm.regs[r1], vm.regs[r2], vm.regs[r3], vm.regs[r9])
 
 		// vm.dump()
 	}
@@ -237,6 +240,10 @@ func (vm *vm) word(addr uint32) uint32 {
 
 func (vm *vm) putword(addr uint32, v uint32) {
 	binary.LittleEndian.PutUint32(vm.mem[addr:], v)
+}
+
+func (vm *vm) putdword(addr uint32, v uint64) {
+	binary.LittleEndian.PutUint64(vm.mem[addr:], v)
 }
 
 func (vm *vm) cstring(addr uint32) string {
@@ -416,9 +423,8 @@ func (vm *vm) time() {
 	unix := time.Now().UnixNano()
 	s := unix / 1e9
 	n := unix % 1e9
-	vm.putword(addr, uint32(s&0xffff))
-	vm.putword(addr+4, uint32((s>>32)&0xffff))
-	vm.putword(addr+9, uint32(n&0xffff))
+	vm.putdword(addr, uint64(s))
+	vm.putword(addr+9, uint32(n&0xffffffff))
 	vm.regs[r0] = 0
 }
 
@@ -486,7 +492,7 @@ func (vm *vm) fseek() {
 		vm.regs[r0] = syscallGenericError
 		return
 	}
-	offset := (int64(high) << 32) | int64(low)
+	offset := int64(high)<<32 | int64(low)
 	_, err := vm.files[file].Seek(offset, int(base))
 	if err != nil {
 		vm.regs[r0] = syscallGenericError
@@ -506,8 +512,7 @@ func (vm *vm) ftell() {
 		vm.regs[r0] = syscallGenericError
 		return
 	}
-	vm.putword(pos, uint32(offset&0xffff))
-	vm.putword(pos+4, uint32((offset>>32)&0xffff))
+	vm.putdword(pos, uint64(offset))
 	vm.regs[r0] = 0
 }
 
