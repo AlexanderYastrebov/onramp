@@ -388,8 +388,8 @@ func signext16(x uint32) uint32 {
 	return x | 0xffff0000
 }
 
-// 0x7f 0 0 0, r9: syscall number
-func (vm *vm) syscall(inst instruction) {
+// 0x7f <r9:syscall number>
+func (vm *vm) sys(inst instruction) {
 	syscall := int(vm.regs[r9])
 	if syscall < len(syscalls) {
 		syscalls[syscall](vm)
@@ -631,22 +631,22 @@ func (inst instruction) String() string {
 }
 
 var instructions = [16]func(*vm, instruction){
-	(*vm).add,     // 0x70
-	(*vm).sub,     // 0x71
-	(*vm).mul,     // 0x72
-	(*vm).divu,    // 0x73
-	(*vm).and,     // 0x74
-	(*vm).or,      // 0x75
-	(*vm).shl,     // 0x76
-	(*vm).shru,    // 0x77
-	(*vm).ldw,     // 0x78
-	(*vm).stw,     // 0x79
-	(*vm).ldb,     // 0x7a
-	(*vm).stb,     // 0x7b
-	(*vm).ims,     // 0x7c
-	(*vm).ltu,     // 0x7d
-	(*vm).jz,      // 0x7e
-	(*vm).syscall, // 0x7f
+	(*vm).add,  // 0x70
+	(*vm).sub,  // 0x71
+	(*vm).mul,  // 0x72
+	(*vm).divu, // 0x73
+	(*vm).and,  // 0x74
+	(*vm).or,   // 0x75
+	(*vm).shl,  // 0x76
+	(*vm).shru, // 0x77
+	(*vm).ldw,  // 0x78
+	(*vm).stw,  // 0x79
+	(*vm).ldb,  // 0x7a
+	(*vm).stb,  // 0x7b
+	(*vm).ims,  // 0x7c
+	(*vm).ltu,  // 0x7d
+	(*vm).jz,   // 0x7e
+	(*vm).sys,  // 0x7f
 }
 
 var instructionFormats = []struct {
@@ -667,7 +667,7 @@ var instructionFormats = []struct {
 	{"ims", "rs"},
 	{"ltu", "rmm"},
 	{"jz", "mz"},
-	{"syscall", "iii"},
+	{"sys", "iii"},
 }
 
 var registerNames = []string{
