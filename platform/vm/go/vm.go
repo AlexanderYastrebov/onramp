@@ -183,8 +183,12 @@ func (vm *vm) init(byteCode []byte, args []string) {
 
 	pi.SystemCallTableAddress = align()
 	syscallTrampolineAddress := pi.SystemCallTableAddress + syscallTableSize + processInfoSize
-	for n := range uint32(syscallCount) {
-		binary.Write(mem, binary.LittleEndian, syscall{rip: syscallTrampolineAddress, r9: n})
+	for n := range syscallCount {
+		if n < len(syscalls) {
+			binary.Write(mem, binary.LittleEndian, syscall{rip: syscallTrampolineAddress, r9: uint32(n)})
+		} else {
+			binary.Write(mem, binary.LittleEndian, syscall{rip: 0, r9: 0})
+		}
 	}
 	processInfoAddress := align()
 	pi.HeapStartAddress = aligned(processInfoAddress + processInfoSize + 4 + uint32(len(byteCode)))
@@ -424,7 +428,7 @@ func (vm *vm) time() {
 	s := unix / 1e9
 	n := unix % 1e9
 	vm.putdword(addr, uint64(s))
-	vm.putword(addr+9, uint32(n&0xffffffff))
+	vm.putword(addr+8, uint32(n&0xffffffff))
 	vm.regs[r0] = 0
 }
 
