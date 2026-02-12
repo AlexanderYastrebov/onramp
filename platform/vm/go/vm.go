@@ -63,7 +63,7 @@ func main1() int {
 		return disassemble(byteCode)
 	}
 
-	return must(new(vm).eval(byteCode, args))
+	return eval(byteCode, args)
 }
 
 func disassemble(byteCode []byte) int {
@@ -72,6 +72,13 @@ func disassemble(byteCode []byte) int {
 		fmt.Printf("%04x: %s\n", addr, inst)
 	}
 	return 0
+}
+
+func eval(byteCode []byte, args []string) int {
+	var vm vm
+	vm.init(byteCode, args)
+	vm.run()
+	return vm.exitCode
 }
 
 type vm struct {
@@ -143,12 +150,6 @@ func (a argv) write(b *bytes.Buffer) int {
 		b.WriteByte(0)
 	}
 	return b.Len() - n
-}
-
-func (vm *vm) eval(byteCode []byte, args []string) (int, error) {
-	vm.init(byteCode, args)
-	vm.run()
-	return vm.exitCode, nil
 }
 
 func (vm *vm) init(byteCode []byte, args []string) {
