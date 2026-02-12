@@ -157,12 +157,14 @@ func (vm *vm) init(byteCode []byte, args []string) {
 	if bytes.HasPrefix(byteCode, []byte("#!")) || bytes.HasPrefix(byteCode, []byte("REM")) {
 		byteCode = byteCode[128:]
 	}
+
 	const (
 		heapSize  = 16 * 1024 * 1024
 		stackSize = 16 * 1024 * 1024
 	)
 
-	workDir := must(os.Getwd())
+	vm.files = []*os.File{os.Stdin, os.Stdout, os.Stderr}
+
 	pi := processInfo{
 		Version:            3,
 		InputStreamHandle:  0,
@@ -187,8 +189,9 @@ func (vm *vm) init(byteCode []byte, args []string) {
 		}
 		return uint32(mem.Len())
 	}
+
 	pi.WorkingDirectory = align()
-	mem.WriteString(workDir)
+	mem.WriteString(must(os.Getwd()))
 	mem.WriteByte(0)
 
 	pi.CommandLineArguments = align()
@@ -207,6 +210,7 @@ func (vm *vm) init(byteCode []byte, args []string) {
 			binary.Write(mem, binary.LittleEndian, syscall{rip: 0, r9: 0})
 		}
 	}
+
 	processInfoAddress := align()
 	pi.HeapStartAddress = aligned(processInfoAddress + processInfoSize + 4 + uint32(len(byteCode)))
 	binary.Write(mem, binary.LittleEndian, &pi)
@@ -219,16 +223,14 @@ func (vm *vm) init(byteCode []byte, args []string) {
 	for range heapSize + stackSize {
 		mem.WriteByte(0)
 	}
+	stackAddress := align()
+
 	vm.mem = mem.Bytes()
 	vm.codeAddr = byteCodeAddress
-
-	clear(vm.regs[:])
 	vm.regs[r0] = processInfoAddress
-	vm.regs[rsp] = pi.HeapStartAddress + heapSize + stackSize
+	vm.regs[rsp] = stackAddress
 	vm.regs[rpp] = byteCodeAddress
 	vm.regs[rip] = byteCodeAddress
-
-	vm.files = []*os.File{os.Stdin, os.Stdout, os.Stderr}
 }
 
 func (vm *vm) run() {
@@ -240,16 +242,13 @@ func (vm *vm) run() {
 			vm.exitCode = 125
 		}
 	}()
+
 	for !vm.halt {
 		vm.instAddr = vm.regs[rip]
 		vm.inst = instruction(vm.word(vm.instAddr))
 
 		vm.regs[rip] += 4
 		vm.inst.eval(vm)
-
-		// vm.debug("%04x: %-14s  ; %s  r0: %x r1: %x r2: %x r3: %x r9: %x",
-		// 	vm.instAddr-vm.codeAddr, vm.inst, vm.inst.hex(),
-		// 	vm.regs[r0], vm.regs[r1], vm.regs[r2], vm.regs[r3], vm.regs[r9])
 
 		// vm.dump()
 	}
@@ -286,7 +285,7 @@ func (vm *vm) debug(format string, args ...any) {
 }
 
 func (vm *vm) dump() {
-	vm.debug("%04x: %s   ; %s", vm.instAddr-vm.codeAddr, vm.inst.hex(), vm.inst)
+	vm.debug("%04x: %s  ; %s", vm.instAddr-vm.codeAddr, vm.inst.hex(), vm.inst)
 	vm.debug("  r0: %08x", vm.regs[r0])
 	vm.debug("  r1: %08x", vm.regs[r1])
 	vm.debug("  r2: %08x", vm.regs[r2])
@@ -307,10 +306,6 @@ func (vm *vm) dump() {
 
 func panicf(format string, args ...any) {
 	panic(fmt.Sprintf(format, args...))
-}
-
-func (vm *vm) xxx(inst instruction) {
-	panicf("instruction %02x is not implemented", inst&0xff)
 }
 
 // 0x70 <r:dest> <m:arg1> <m:arg2>
