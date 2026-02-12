@@ -415,7 +415,7 @@ func signext16(x uint32) uint32 {
 func (vm *vm) sys(inst instruction) {
 	syscall := int(vm.regs[r9])
 	if syscall < len(syscalls) {
-		syscalls[syscall](vm)
+		vm.regs[r0] = syscalls[syscall](vm)
 		if !vm.halt {
 			vm.regs[rip] = vm.word(vm.regs[rsp])
 		}
@@ -424,121 +424,132 @@ func (vm *vm) sys(inst instruction) {
 	panicf("unsupported syscall: %d", syscall)
 }
 
-func (vm *vm) todo() {
-	syscall := int(vm.regs[r9])
-	panicf("TODO syscall: %d", syscall)
+var syscalls = []func(*vm) uint32{
+	(*vm).exit,   // 0
+	(*vm).todo,   // 1
+	(*vm).time,   // 2
+	(*vm).fopen,  // 3
+	(*vm).fclose, // 4
+	(*vm).fread,  // 5
+	(*vm).fwrite, // 6
+	(*vm).fseek,  // 7
+	(*vm).ftell,  // 8
+	(*vm).ftrunc, // 9
 }
 
-func (vm *vm) exit() {
+const (
+	syscallGenericError     = 0xFFFFFFFF
+	syscallPathDoesNotExist = 0xFFFFFFFE
+	syscallInputOutputError = 0xFFFFFFFD
+	syscallNotSupported     = 0xFFFFFFFC // (by VM or by host environment)
+)
+
+func (vm *vm) todo() uint32 {
+	syscall := vm.regs[r9]
+	panicf("TODO syscall: %d", syscall)
+	return 0
+}
+
+func (vm *vm) exit() uint32 {
 	vm.halt = true
 	vm.exitCode = int(vm.regs[r0])
+	return vm.regs[r0]
 }
 
-func (vm *vm) time() {
+func (vm *vm) time() uint32 {
 	addr := vm.regs[r0]
 	unix := time.Now().UnixNano()
 	s := unix / 1e9
 	n := unix % 1e9
 	vm.putdword(addr, uint64(s))
 	vm.putword(addr+8, uint32(n&0xffffffff))
-	vm.regs[r0] = 0
+	return 0
 }
 
-func (vm *vm) fopen() {
+func (vm *vm) fopen() uint32 {
 	path, writable := vm.regs[r0], vm.regs[r1]
 	name := vm.cstring(path)
 	if writable == 0 {
 		f, err := os.Open(name)
 		if errors.Is(err, fs.ErrNotExist) {
-			vm.regs[r0] = syscallPathDoesNotExist
-			return
+			return syscallPathDoesNotExist
 		} else if err != nil {
-			vm.regs[r0] = syscallGenericError
-			return
+			return syscallGenericError
 		}
 		vm.files = append(vm.files, f)
 	} else {
 		f, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE, 0o644)
 		if err != nil {
-			vm.regs[r0] = syscallGenericError
-			return
+			return syscallGenericError
 		}
 		vm.files = append(vm.files, f)
 	}
-	vm.regs[r0] = uint32(len(vm.files) - 1)
+	return uint32(len(vm.files) - 1)
 }
 
-func (vm *vm) fclose() {
+func (vm *vm) fclose() uint32 {
 	file := int(vm.regs[r0])
 	if file > 2 {
 		err := vm.files[file].Close()
 		if err != nil {
-			vm.regs[r0] = syscallGenericError
-			return
+			return syscallGenericError
 		}
 		vm.files[file] = nil
 	}
-	vm.regs[r0] = 0
+	return 0
 }
 
-func (vm *vm) fread() {
+func (vm *vm) fread() uint32 {
 	file, buffer, count := vm.regs[r0], vm.regs[r1], vm.regs[r2]
 	n, err := vm.files[file].Read(vm.mem[buffer : buffer+count])
 	if err != nil && err != io.EOF {
-		vm.regs[r0] = syscallInputOutputError
-		return
+		return syscallInputOutputError
 	}
-	vm.regs[r0] = uint32(n)
+	return uint32(n)
 }
 
-func (vm *vm) fwrite() {
+func (vm *vm) fwrite() uint32 {
 	file, data, count := vm.regs[r0], vm.regs[r1], vm.regs[r2]
 	n, err := vm.files[file].Write(vm.mem[data : data+count])
 	if err != nil {
-		vm.regs[r0] = syscallInputOutputError
-		return
+		return syscallInputOutputError
 	}
-	vm.regs[r0] = uint32(n)
+	return uint32(n)
 }
 
-func (vm *vm) fseek() {
+func (vm *vm) fseek() uint32 {
 	file, base, low, high := vm.regs[r0], vm.regs[r1], vm.regs[r2], vm.regs[r3]
 	if file <= 2 {
-		vm.regs[r0] = syscallGenericError
-		return
+		return syscallGenericError
 	}
 	offset := int64(high)<<32 | int64(low)
 	_, err := vm.files[file].Seek(offset, int(base))
 	if err != nil {
-		vm.regs[r0] = syscallGenericError
-		return
+		return syscallGenericError
 	}
-	vm.regs[r0] = 0
+	return 0
 }
 
-func (vm *vm) ftell() {
+func (vm *vm) ftell() uint32 {
 	file, pos := vm.regs[r0], vm.regs[r1]
 	if file <= 2 {
-		vm.regs[r0] = syscallGenericError
-		return
+		return syscallGenericError
 	}
 	offset, err := vm.files[file].Seek(0, 1)
 	if err != nil {
-		vm.regs[r0] = syscallGenericError
-		return
+		return syscallGenericError
 	}
 	vm.putdword(pos, uint64(offset))
-	vm.regs[r0] = 0
+	return 0
 }
 
-func (vm *vm) ftrunc() {
+func (vm *vm) ftrunc() uint32 {
 	file, low, high := vm.regs[r0], vm.regs[r1], vm.regs[r2]
 	err := vm.files[file].Truncate(int64(high)<<32 | int64(low))
 	if err != nil {
-		vm.regs[r0] = syscallGenericError
-		return
+		return syscallGenericError
 	}
-	vm.regs[r0] = 0
+	return 0
 }
 
 func (vm *vm) r(b byte) register {
@@ -708,23 +719,3 @@ var registerNames = []string{
 	"rpp",
 	"rip",
 }
-
-var syscalls = []func(*vm){
-	(*vm).exit,   // 0
-	(*vm).todo,   // 1
-	(*vm).time,   // 2
-	(*vm).fopen,  // 3
-	(*vm).fclose, // 4
-	(*vm).fread,  // 5
-	(*vm).fwrite, // 6
-	(*vm).fseek,  // 7
-	(*vm).ftell,  // 8
-	(*vm).ftrunc, // 9
-}
-
-const (
-	syscallGenericError     = 0xFFFFFFFF
-	syscallPathDoesNotExist = 0xFFFFFFFE
-	syscallInputOutputError = 0xFFFFFFFD
-	syscallNotSupported     = 0xFFFFFFFC // (by VM or by host environment)
-)
