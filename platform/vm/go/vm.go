@@ -124,13 +124,6 @@ type processInfo struct {
 const (
 	processInfoCount = 12
 	processInfoSize  = processInfoCount * 4
-)
-
-type syscall struct {
-	rip, r9 uint32
-}
-
-const (
 	syscallCount     = 25
 	syscallTableSize = syscallCount * 8
 )
@@ -206,6 +199,7 @@ func (vm *vm) init(byteCode []byte, args []string) {
 	pi.SystemCallTableAddress = align()
 	syscallTrampolineAddress := pi.SystemCallTableAddress + syscallTableSize + processInfoSize
 	for n := range syscallCount {
+		type syscall struct{ rip, r9 uint32 }
 		if n < len(syscalls) {
 			binary.Write(mem, binary.LittleEndian, syscall{rip: syscallTrampolineAddress, r9: uint32(n)})
 		} else {
