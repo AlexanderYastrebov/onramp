@@ -11,7 +11,6 @@ import (
 	"log"
 	"os"
 	"runtime/debug"
-	"slices"
 	"strings"
 	"time"
 )
@@ -464,7 +463,7 @@ func (vm *vm) fclose() {
 			vm.regs[r0] = syscallGenericError
 			return
 		}
-		vm.files = slices.Delete(vm.files, file, file+1)
+		vm.files[file] = nil
 	}
 	vm.regs[r0] = 0
 }
@@ -481,7 +480,6 @@ func (vm *vm) fread() {
 
 func (vm *vm) fwrite() {
 	file, data, count := vm.regs[r0], vm.regs[r1], vm.regs[r2]
-
 	n, err := vm.files[file].Write(vm.mem[data : data+count])
 	if err != nil {
 		vm.regs[r0] = syscallInputOutputError
