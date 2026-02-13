@@ -247,6 +247,8 @@ func (vm *vm) run() {
 		vm.instAddr = vm.regs[rip]
 		vm.inst = instruction(vm.word(vm.instAddr))
 
+		// vm.debug("%04x: %s", vm.instAddr-vm.codeAddr, vm.inst)
+
 		vm.regs[rip] += 4
 		vm.inst.eval(vm)
 
@@ -254,16 +256,34 @@ func (vm *vm) run() {
 	}
 }
 
+func (vm *vm) ensureWritable(addr uint32) {
+	// if addr < vm.codeAddr {
+	// 	panicf("address %04x is not writable", addr)
+	// }
+}
+
 func (vm *vm) word(addr uint32) uint32 {
 	return binary.LittleEndian.Uint32(vm.mem[addr:])
 }
 
+func (vm *vm) putbyte(addr uint32, v byte) {
+	vm.ensureWritable(addr)
+	vm.mem[addr] = v
+}
+
 func (vm *vm) putword(addr uint32, v uint32) {
+	vm.ensureWritable(addr)
 	binary.LittleEndian.PutUint32(vm.mem[addr:], v)
 }
 
 func (vm *vm) putdword(addr uint32, v uint64) {
+	vm.ensureWritable(addr)
 	binary.LittleEndian.PutUint64(vm.mem[addr:], v)
+}
+
+func (vm *vm) writable(addr uint32, count uint32) []byte {
+	vm.ensureWritable(addr)
+	return vm.mem[addr : addr+count]
 }
 
 func (vm *vm) cstring(addr uint32) string {
@@ -365,7 +385,7 @@ func (vm *vm) ldw(inst instruction) {
 // 0x79 <m:src> <m:base> <m:offset>
 func (vm *vm) stw(inst instruction) {
 	src, base, offset := vm.mmm(inst)
-	binary.LittleEndian.PutUint32(vm.mem[base+offset:], src)
+	vm.putword(base+offset, src)
 }
 
 // 0x7A <r:dest> <m:base> <m:offset>
@@ -377,7 +397,7 @@ func (vm *vm) ldb(inst instruction) {
 // 0x7B <m:src> <m:base> <m:offset>
 func (vm *vm) stb(inst instruction) {
 	src, base, offset := vm.mmm(inst)
-	vm.mem[base+offset] = byte(src & 0xff)
+	vm.putbyte(base+offset, byte(src&0xff))
 }
 
 // 0x7C <r:dest> <i:low> <i:high>
@@ -501,7 +521,7 @@ func (vm *vm) fclose() uint32 {
 
 func (vm *vm) fread() uint32 {
 	file, buffer, count := vm.regs[r0], vm.regs[r1], vm.regs[r2]
-	n, err := vm.files[file].Read(vm.mem[buffer : buffer+count])
+	n, err := vm.files[file].Read(vm.writable(buffer, count))
 	if err != nil && err != io.EOF {
 		return syscallInputOutputError
 	}
@@ -509,8 +529,8 @@ func (vm *vm) fread() uint32 {
 }
 
 func (vm *vm) fwrite() uint32 {
-	file, data, count := vm.regs[r0], vm.regs[r1], vm.regs[r2]
-	n, err := vm.files[file].Write(vm.mem[data : data+count])
+	file, buffer, count := vm.regs[r0], vm.regs[r1], vm.regs[r2]
+	n, err := vm.files[file].Write(vm.mem[buffer : buffer+count])
 	if err != nil {
 		return syscallInputOutputError
 	}
