@@ -306,22 +306,9 @@ func (vm *vm) debug(format string, args ...any) {
 
 func (vm *vm) dump() {
 	vm.debug("%04x: %s  ; %s", vm.instAddr-vm.codeAddr, vm.inst.hex(), vm.inst)
-	vm.debug("  r0: %08x", vm.regs[r0])
-	vm.debug("  r1: %08x", vm.regs[r1])
-	vm.debug("  r2: %08x", vm.regs[r2])
-	vm.debug("  r3: %08x", vm.regs[r3])
-	vm.debug("  r4: %08x", vm.regs[r4])
-	vm.debug("  r5: %08x", vm.regs[r5])
-	vm.debug("  r6: %08x", vm.regs[r6])
-	vm.debug("  r7: %08x", vm.regs[r7])
-	vm.debug("  r8: %08x", vm.regs[r8])
-	vm.debug("  r9: %08x", vm.regs[r9])
-	vm.debug("  ra: %08x", vm.regs[ra])
-	vm.debug("  rb: %08x", vm.regs[rb])
-	vm.debug(" rsp: %08x", vm.regs[rsp])
-	vm.debug(" rfp: %08x", vm.regs[rfp])
-	vm.debug(" rpp: %08x", vm.regs[rpp])
-	vm.debug(" rip: %08x", vm.regs[rip])
+	for i, reg := range registerNames {
+		vm.debug("%4s: %08x", reg, vm.regs[i])
+	}
 }
 
 func panicf(format string, args ...any) {
